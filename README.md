@@ -45,6 +45,8 @@ python -m paralang.bench                                            # engine com
 
 Pipecat: put `paralang.adapters.pipecat.ParalangProcessor` right after STT.
 
+edge-tts renders in **natural mode** by default: the opening moves a little faster, the key line slows down and gets room after it, `*word*` gets a real pitch-and-length accent, and the result is lightly mastered. For English narration try `--engine edge -v andrew` or `-v ava`. `PARALANG_EDGE_NATURAL=0` gives the old render.
+
 Keys come from the environment: `DEEPGRAM_API_KEY` (Aura), `GROQ_API_KEY` (Orpheus, Whisper). edge-tts needs no key, but needs ffmpeg.
 
 ## Tests

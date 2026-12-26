@@ -15,7 +15,8 @@ Engines (default: aura; override with --engine or PARALANG_ENGINE):
            edge Swara (hi-IN); a sentence Aura fails on goes to edge Neerja.
   orpheus  Groq canopylabs/orpheus-v1-english, GROQ_API_KEY(S). ACTS the emotion;
            voices autumn diana hannah austin daniel troy. Same fallbacks.
-  edge     free, knob-based emotion (rate/pitch/volume), any language.
+  edge     free, any language. Natural mode by default (natural.py): line contrast,
+           real *word* stress, mastering. Voices: -v ava|andrew|neerja|swara...
   fish     Fish Audio S2.1 (FISH_API_KEY; model s2.1-pro-free by default, FISH_MODEL to
            change; voice = FISH_VOICE_ID). ACTS emotions and [laughing]/[sighing] cues,
            80+ languages. A chunk Fish fails on goes to Aura.
@@ -44,26 +45,65 @@ from .emotion import EMOTIONS, express
 from .tts import to_aura, to_edge, to_elevenlabs, to_gemini, to_openai, to_orpheus, to_ssml
 
 DEFAULT_VOICE = "en-IN-NeerjaNeural"
+# Short names for `-v` with --engine edge. The Multilingual voices are Microsoft's
+# newer conversational ones and the better pick for English narration.
+EDGE_VOICES = {"ava": "en-US-AvaMultilingualNeural", "andrew": "en-US-AndrewMultilingualNeural",
+               "emma": "en-US-EmmaMultilingualNeural", "brian": "en-US-BrianMultilingualNeural",
+               "neerja": "en-IN-NeerjaNeural", "neerja-expressive": "en-IN-NeerjaExpressiveNeural",
+               "prabhat": "en-IN-PrabhatNeural", "swara": "hi-IN-SwaraNeural",
+               "madhur": "hi-IN-MadhurNeural"}
 SR = 24000
 DEMO_LINE = "Achha... toh aapko lagta hai ye kaam karega? Main bata deti hoon, ye sach mein badal sakta hai."
 
 
+EDGE_TRIES = 4
+EDGE_STALL_S = 12
+
+
 async def _synth(text: str, voice: str, kw: dict) -> bytes:
+    return (await _synth_words(text, voice, kw))[0]
+
+
+async def _synth_words(text: str, voice: str, kw: dict):
+    """(pcm, [natural.Word]): the audio and when each word is spoken."""
+    from .natural import Word
     try:
         import edge_tts
     except ImportError:
         raise SystemExit("edge-tts not installed: pip install 'paralang[say]'")
-    mp3 = bytearray()
-    async for c in edge_tts.Communicate(text, voice, **kw).stream():
-        if c.get("type") == "audio":
-            mp3.extend(c["data"])
-    if not mp3:
-        raise RuntimeError(f"edge-tts returned no audio for {text[:40]!r} (voice {voice})")
+    # The service drops requests at random: the same voice and text fails once and
+    # then works (measured 2026-12-26), and one lost sentence used to sink a whole
+    # render. A stalled connection used to hold it for a minute.
+    for attempt in range(EDGE_TRIES):
+        mp3, words = bytearray(), []
+        # last tries: AndrewMultilingual -> Andrew, the same speaker on the older model
+        use = voice.replace("Multilingual", "") if attempt >= EDGE_TRIES // 2 else voice
+        try:
+            async for c in edge_tts.Communicate(text, use, boundary="WordBoundary",
+                                                receive_timeout=EDGE_STALL_S, **kw).stream():
+                if c.get("type") == "audio":
+                    mp3.extend(c["data"])
+                elif c.get("type") == "WordBoundary":
+                    words.append(Word(c["offset"] / 1e7, (c["offset"] + c["duration"]) / 1e7, c["text"]))
+            if mp3:
+                break
+            err = "empty stream"
+        except Exception as e:  # noqa: BLE001 - network, throttle or NoAudioReceived: all retryable
+            err = f"{type(e).__name__}: {str(e)[:80]}"
+        if attempt + 1 < EDGE_TRIES:
+            await asyncio.sleep(0.4 * 2 ** attempt)
+    else:
+        raise RuntimeError(f"edge-tts returned no audio for {text[:40]!r} (voice {voice}) "
+                           f"after {EDGE_TRIES} tries: {err}")
     r = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1",
                         "-ar", str(SR), "pipe:1"], input=bytes(mp3), capture_output=True)
     if r.returncode != 0:
         raise RuntimeError(f"ffmpeg decode failed: {r.stderr.decode(errors='replace')[:200]}")
-    return r.stdout
+    return r.stdout, words
+
+
+def _env_on(name: str, default: str) -> bool:
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _expressive(flag: bool | None) -> bool:
@@ -72,7 +112,7 @@ def _expressive(flag: bool | None) -> bool:
     (perform.shape)."""
     if flag is not None:
         return flag
-    return os.environ.get("PARALANG_EXPRESSIVE", "0").strip().lower() in ("1", "true", "yes", "on")
+    return _env_on("PARALANG_EXPRESSIVE", "0")
 
 
 def _finish(clips, expressive: bool) -> bytes:
@@ -83,14 +123,14 @@ def _finish(clips, expressive: bool) -> bytes:
 SOUND_GAP_MS = 90      # breath between a spliced sound and the words around it
 
 
-def _line_plan(line, expressive: bool, sound_voice: str | None, live: bool):
+def _line_plan(line, expressive: bool, sound_voice: str | None, live: bool, said: str | None = None):
     """[(kind, value, gap_ms)] for one line on a knob engine: words to
     synthesize, real nonverbal clips (sounds.py), and silences. The first
     item carries the line's planner gap."""
     from . import sounds
     from .tts import _spoken, parts
     plan, gap = [], line.prosody.pause_before_ms
-    items = parts(_spoken(line, directions=True))
+    items = parts(said if said is not None else _spoken(line, directions=True))
     texts = [i for i, (k, _) in enumerate(items) if k == "text"]
     for i, (kind, val) in enumerate(items):
         if kind == "pause":
@@ -117,13 +157,23 @@ def _shaped(line, said: str, expressive: bool) -> str:
 
 
 async def say_pcm(text: str, emotion: str = "neutral", intensity: float = 1.0,
-                  voice: str = DEFAULT_VOICE, *, expressive: bool | None = None) -> bytes:
-    """24 kHz mono s16le PCM for `text` (with optional [emotion] markup)."""
+                  voice: str = DEFAULT_VOICE, *, expressive: bool | None = None,
+                  natural: bool | None = None) -> bytes:
+    """24 kHz mono s16le PCM for `text` (with optional [emotion] markup).
+    natural (the default; PARALANG_EDGE_NATURAL=0 turns it off): sentence contrast,
+    real word stress, paced silences and mastering, see natural.py. It includes
+    everything `expressive` does. Asking for expressive=True/False explicitly
+    without `natural` gives the older renders."""
     from .assemble import Clip
+    voice = EDGE_VOICES.get(voice.lower(), voice)
     if not shutil.which("ffmpeg"):
         raise SystemExit("ffmpeg not found on PATH (needed to decode edge-tts mp3)")
-    expressive = _expressive(expressive)
+    if natural is None:
+        natural = expressive is None and _env_on("PARALANG_EDGE_NATURAL", "1")
     s = express(text, emotion, intensity)
+    if natural:
+        return await _natural_pcm(s, voice)
+    expressive = _expressive(expressive)
     clips = []
     for line in s.lines:
         kw = line.prosody.edge()
@@ -131,6 +181,30 @@ async def say_pcm(text: str, emotion: str = "neutral", intensity: float = 1.0,
             pcm = val if kind == "pcm" else await _synth(val, edge_voice_for(val, voice), kw)
             clips.append(Clip(pcm, gap))
     return _finish(clips, expressive)
+
+
+EDGE_PARALLEL = 4      # sentences rendered at once; polite to a free service
+
+
+async def _natural_pcm(script, voice: str) -> bytes:
+    from . import natural
+    from .assemble import Clip, join, volume_db
+    gate = asyncio.Semaphore(EDGE_PARALLEL)
+
+    async def clip(line, kind, val, gap):
+        if kind == "pcm":
+            return Clip(val, gap)
+        said, spans = natural.accents(val)
+        # volume goes on as gain in join(), after level matching would have undone it
+        kw = {**line.prosody.edge(), "volume": "+0%"}
+        async with gate:
+            pcm, words = await _synth_words(said, edge_voice_for(said, voice), kw)
+        pcm = await asyncio.to_thread(natural.finish_clip, pcm, said, spans, words)
+        return Clip(pcm, gap, volume_db(line.prosody.volume_pct))
+
+    jobs = [clip(line, *item) for line in natural.direct(script).lines
+            for item in _line_plan(line, True, voice, live=False, said=natural.spoken(line))]
+    return natural.master(join(await asyncio.gather(*jobs)))
 
 
 def _decode(audio: bytes) -> bytes:

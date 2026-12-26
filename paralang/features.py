@@ -231,7 +231,7 @@ def pitch_track(x: np.ndarray, sr: int) -> np.ndarray:
         lag = np.where(step & (lag < hi), lag + 1, lag)
     a, b, c = (ac[np.arange(n), lag - 1], ac[np.arange(n), lag], ac[np.arange(n), lag + 1])
     denom = a - 2 * b + c
-    frac = np.where(np.abs(denom) > 1e-9, 0.5 * (a - c) / denom, 0.0)
+    frac = np.divide(0.5 * (a - c), denom, out=np.zeros_like(denom), where=np.abs(denom) > 1e-9)
     f0 = sr / (lag + np.clip(frac, -0.5, 0.5))
     loud = energy > (np.percentile(energy, 95) * 10 ** (-SILENCE_DB_BELOW_PEAK / 10))
     return np.where((best >= VOICING_THRESHOLD) & loud, f0, 0.0)

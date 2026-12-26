@@ -121,10 +121,11 @@ def measure(pcm: bytes, sr: int = SR) -> dict:
     return out
 
 
-def render(engine: str, name: str, text: str, expressive: bool) -> bytes:
+def render(engine: str, name: str, text: str, mode: str) -> bytes:
     from .emotion import express
     from . import say
     s = express(text)
+    expressive = mode == "expressive"
     if engine == "aura":
         return say.aura_pcm(s, expressive=expressive)
     if engine == "orpheus":
@@ -132,7 +133,8 @@ def render(engine: str, name: str, text: str, expressive: bool) -> bytes:
     if engine == "fish":
         return say.fish_pcm(s, expressive=expressive)
     import asyncio
-    return asyncio.run(say.say_pcm(text, voice=EDGE_VOICE, expressive=expressive))
+    return asyncio.run(say.say_pcm(text, voice=EDGE_VOICE, expressive=expressive,
+                                   natural=mode == "natural"))
 
 
 def _write(path: Path, pcm: bytes) -> None:
@@ -153,10 +155,10 @@ def main(argv: list[str] | None = None) -> None:
     for name in a.scripts.split(","):
         text = SCRIPTS[name]
         for engine in a.engines.split(","):
-            for mode in ("plain", "expressive"):
+            for mode in ("plain", "expressive") + (("natural",) if engine == "edge" else ()):
                 path = a.out / f"{name}_{engine}_{mode}.wav"
                 try:
-                    pcm = render(engine, name, text, mode == "expressive")
+                    pcm = render(engine, name, text, mode)
                 except Exception as e:  # noqa: BLE001 - one broken engine must not sink the bench
                     print(f"  ! {path.name}: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr)
                     continue

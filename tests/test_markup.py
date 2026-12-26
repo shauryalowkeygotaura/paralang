@@ -24,5 +24,17 @@ def test_annotate_keeps_paragraph_unmarked_when_words_change(monkeypatch):
 
 
 def test_annotate_uses_marked_text_when_words_match(monkeypatch):
-    monkeypatch.setattr(markup, "_call", lambda para, key: "[dramatic] Four rocks are | *coming*.")
-    assert markup.annotate("Four rocks are coming.", key="x") == "[dramatic] Four rocks are | *coming*."
+    monkeypatch.setattr(markup, "_call", lambda para, key: "[dramatic] Four rocks are | *coming*, | but not today.")
+    assert markup.annotate("Four rocks are coming, but not today.", key="x") == \
+        "[dramatic] Four rocks are *coming*, | but not today."
+
+
+def test_beats_inside_a_phrase_are_dropped():
+    f = markup.phrase_beats
+    assert f("she was | *one* old painting") == "she was *one* old painting"
+    assert f("valued | at a *hundred* million") == "valued at a *hundred* million"
+    assert f("Later, | Napoleon hung her. Every year, | they came.") == "Later, Napoleon hung her. Every year, they came."
+    assert f("When the truth landed, | it shut. Then they told the police, | who came.") == \
+        "When the truth landed, it shut. Then they told the police, | who came."
+    assert f("Then they told the police, | who arrested him") == "Then they told the police, | who arrested him"
+    assert f("He was very sure | but he was wrong") == "He was very sure | but he was wrong"

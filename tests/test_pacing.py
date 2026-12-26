@@ -23,14 +23,23 @@ def test_punctuation_never_becomes_its_own_beat():
 
 def test_text_engines_get_ellipsis_beats():
     s = express(S)
-    assert to_edge(s)[1][0] == "And none of them... are... theoretical."
-    assert to_aura(s)[1][0] == "And none of them... are... theoretical."
+    assert to_edge(s)[1][0] == "And none of them... are theoretical."
+    assert to_aura(s)[1][0] == "And none of them... are theoretical."
+
+
+def test_emphasis_never_adds_a_pause():
+    s = express("But to people, she was *one* old painting. The gallery, | who looked closely.")
+    want = "But to people, she was one old painting. The gallery... who looked closely."
+    assert to_orpheus(s) == [want]
+    assert " ".join(t for t, _ in to_aura(s)) == want
+    x = to_ssml(s)
+    assert 'was <emphasis level="moderate">one</emphasis> old' in x and x.count("420ms") == 1
 
 
 def test_ssml_gets_real_break_and_emphasis():
     x = to_ssml(express(S))
     assert '<break time="420ms"/>are' in x
-    assert '<emphasis level="moderate">theoretical.</emphasis>' in x
+    assert '<emphasis level="moderate">theoretical</emphasis>.' in x
 
 
 def test_orpheus_one_chunk_with_directions_at_changes_only():
@@ -38,7 +47,7 @@ def test_orpheus_one_chunk_with_directions_at_changes_only():
     assert len(chunks) == 1
     c = chunks[0]
     assert c.startswith("[serious] Four rocks are coming.")
-    assert "[dramatic] And none of them... are... theoretical." in c
+    assert "[dramatic] And none of them... are theoretical." in c
     assert c.count("[serious]") == 2
 
 

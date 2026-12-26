@@ -130,8 +130,20 @@ class Script:
         return " ".join(l.text for l in self.lines)
 
 
+# Dots that do not end a sentence: decimals ("2.7"), dotted names ("smile.in"),
+# titles ("Dr. Rao"), initialisms ("a.m."). "2.7 percent" used to be spoken as
+# "two." (pause) "seven percent". An initialism right before a capital is
+# ambiguous ("at 4 p.m. We open"), so there its last dot does end the sentence.
+_INNER_DOT_RE = re.compile(
+    r"(?<=\w)\.(?=\w)"
+    r"|(?<=\b[A-Za-z]\.[A-Za-z])\.(?=,|\s+[a-z0-9])"
+    r"|(?:(?<=\bDr)|(?<=\bMr)|(?<=\bMrs)|(?<=\bMs)|(?<=\bSt)|(?<=\bProf)|(?<=\bvs)|(?<=\bNo(?=\.\s*\d)))\.(?=\s*\S)")
+_DOT = "\ue000"            # private-use stand-in while splitting
+
+
 def split_sentences(text: str) -> list[str]:
-    return [s.strip() for s in _SENT_RE.findall(text) if s.strip()]
+    held = _INNER_DOT_RE.sub(_DOT, text)
+    return [s.replace(_DOT, ".").strip() for s in _SENT_RE.findall(held) if s.strip()]
 
 
 _EMPHASIS_CUE_RE = re.compile(r"\[emphasis\]\s*([\w'-]+)", re.IGNORECASE)

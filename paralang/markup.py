@@ -34,7 +34,7 @@ PROMPT = """You mark up a voiceover script for a narrator. Return the SAME text 
 
 Marks:
 - [emotion] before a sentence where the delivery should change. Allowed: {emotions}. Use few; most sentences inherit the previous one.
-- | (a beat) inside a sentence, right before the payoff of a line, where a human narrator would hold for a moment. At most one per sentence, and only on lines that deserve weight. Never inside a phrase that belongs together ("collision course", "three football fields", a name, a number): only between phrases.
+- | (a beat) where a human narrator would hold for a moment. Only right after a comma, or right before "but" or "because". At most one per paragraph, on the line that deserves weight; none is fine. Never inside a phrase: not "she was | one old painting", not "valued | at a million".
 - *word* around the one word that carries a line's punch. Rare: at most one per 3 sentences.
 - An emotion may carry an intensity word or a delivery tone, like a voice director would write: [slightly sad], [very excited], [angry][shouting], [calm][soft tone], [whispering]. Tones: whispering, soft tone, shouting, slowly, in a hurry tone.
 - A sound where a person would actually make one, placed where it happens: [laughing], [chuckling], [sighing], [gasping], [breath]. Only when the text implies it (a joke, relief, shock, a hard admission). At most one per 4 sentences; none is fine.
@@ -42,9 +42,9 @@ Marks:
 Choose emotions that fit the story, not the punctuation: danger, stakes and reveals are serious or dramatic, never excited or cheerful. Keep the text on one line, exactly as given apart from the marks. Start the text with an [emotion]. Output only the marked text, no explanation.
 
 Example input:
-Scientists once gave it a real chance of hitting us. They were wrong about the date. They were not wrong about the size.
+Scientists once gave it a real chance of hitting us. They were wrong about the date, but not about the size.
 Example output:
-[serious] Scientists once gave it a real chance of hitting us. They were wrong about the date. [dramatic] They were not wrong | about the *size*.
+[serious] Scientists once gave it a real chance of hitting us. [dramatic] They were wrong about the date, | but not about the *size*.
 
 Text:
 {text}"""
@@ -69,6 +69,29 @@ def tidy(marked: str) -> str:
     # ("2.7") is a decimal and is left alone.
     t = re.sub(r"([.!?])(?=[A-Z\[])", r"\1 ", t)
     return re.sub(r"[ \t]{2,}", " ", t).strip()
+
+
+BEAT_MIN_WORDS = 4       # words in the sentence before the beat
+_PHRASE_EDGE_RE = re.compile(r"[,;:\u2014\u2013-]\s*$")
+_BEAT_BEFORE_RE = re.compile(r"\s*[*\[]?(?:but|because|until|unless|except|yet)\b", re.IGNORECASE)
+
+
+def phrase_beats(marked: str) -> str:
+    """Drop the model's beats that fall inside a phrase. It is told not to put
+    them there and does anyway ("she was | one old painting", "valued | at a
+    hundred million dollars"), which sounds like the voice losing its place. A
+    beat stays after a comma-like mark or before a turn (but, because...).
+    It also needs a few words before it (a hold after "Later," or "Every year,"
+    drags) and only the last one in a paragraph stays: the payoff.
+    Only for LLM marks: a beat an author typed is always honoured."""
+    pieces = marked.split("|")
+    good = [i for i in range(1, len(pieces))
+            if (_PHRASE_EDGE_RE.search(pieces[i - 1]) or _BEAT_BEFORE_RE.match(pieces[i]))
+            and len(_words(re.split(r"[.!?…]\s", " ".join(pieces[:i]))[-1])) >= BEAT_MIN_WORDS]
+    out = pieces[0]
+    for i, p in enumerate(pieces[1:], 1):
+        out = out.rstrip() + (" | " if i in good[-1:] else " ") + p.lstrip()
+    return out
 
 
 def _call(paragraph: str, key: str) -> str | None:
@@ -114,7 +137,7 @@ def annotate(text: str, key: str | None = None) -> str:
         for _ in range(2):  # sampling is not deterministic: one more try if the words drifted
             marked = _call(para, key)
             if marked and _words(marked) == _words(para):
-                good = tidy(marked)
+                good = tidy(phrase_beats(marked))
                 break
         if good:
             out.append(good)

@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from xml.sax.saxutils import escape, quoteattr
 
-from .emotion import EMOTIONS, Line, Script
+from .emotion import EMOTIONS, Line, Script, _EMPH_RE, clean
 
 BEAT_MS = 420
 
@@ -44,11 +44,16 @@ def strip_directions(text: str) -> str:
 
 
 def _spoken(l: Line, beat: str = "...", directions: bool = False) -> str:
-    """The line as plain text with beats rendered as `beat`; emphasis dropped
-    (text-only engines have no emphasis control, the beat before it carries it).
+    """The line as plain text with each `|` rendered as `beat`; emphasis dropped
+    (text-only engines have no emphasis control). It used to become a beat on
+    BOTH sides of the word: "she was... one... old painting". In one 760-word
+    narration that made about 39 of the 56 pauses inside phrases (2026-12-26).
     directions=False strips [sigh]-style directions (see _DIRECTION_RE)."""
-    # Chunks only ever split at a beat or an emphasis, so every join is a beat.
-    out = f"{beat} ".join(chunk for chunk, _ in l.beats()).strip() or l.text
+    pieces = [clean(p) for p in (l.marked or l.text).split("|")]
+    pieces = [p for p in pieces if p]
+    # the beat replaces a comma it follows: "gallery, | who" -> "gallery... who"
+    pieces[:-1] = [p.rstrip(",;: ") for p in pieces[:-1]]
+    out = f"{beat} ".join(pieces).strip() or l.text
     return out if directions else strip_directions(out)
 
 
@@ -95,12 +100,13 @@ def to_ssml(s: Script, voice: str | None = None, azure: bool = False) -> str:
         if p.pause_before_ms:
             parts.append(f'<break time="{p.pause_before_ms}ms"/>')
         inner_text = ""
-        for i, (chunk, emph) in enumerate(l.beats()):
+        for i, piece in enumerate(p for p in (l.marked or l.text).split("|") if p.strip()):
             if i:
                 inner_text += f'<break time="{BEAT_MS}ms"/>'
-            chunk = escape(strip_directions(chunk.replace("[long-break]", "\x00")))
-            chunk = chunk.replace("\x00", '<break time="900ms"/>')
-            inner_text += (f'<emphasis level="moderate">{chunk}</emphasis>' if emph else chunk)
+            piece = strip_directions(piece.replace("[long-break]", "\x00"))
+            for j, chunk in enumerate(_EMPH_RE.split(piece)):       # odd = the *emphasised* word
+                chunk = escape(chunk).replace("\x00", '<break time="900ms"/>')
+                inner_text += f'<emphasis level="moderate">{chunk}</emphasis>' if j % 2 else chunk
         body = (f'<prosody rate="{p.rate_pct:+d}%" pitch="{p.pitch_hz:+d}Hz" '
                 f'volume="{p.volume_pct:+d}%">{inner_text}</prosody>')
         style = EMOTIONS[l.emotion].azure_style
