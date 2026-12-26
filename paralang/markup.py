@@ -89,7 +89,7 @@ def _call(paragraph: str, key: str) -> str | None:
             if e.code in (401, 403):
                 raise RuntimeError(f"Groq rejected the key (HTTP {e.code})") from None
             if e.code == 429:
-                time.sleep(float(e.headers.get("retry-after") or 6))
+                time.sleep(min(10.0, float(e.headers.get("retry-after") or 6)))  # a spent daily quota says "an hour"
             continue
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
             continue
