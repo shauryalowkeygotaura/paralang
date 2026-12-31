@@ -11,6 +11,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Fixed: dropped edge-tts requests are retried; Multilingual voices fall back to their standard twin
 - Short edge voice names: `-v ava|andrew|emma|brian|neerja|neerja-expressive|prabhat|swara|madhur`
 - Fixed: `markup.annotate` uses every Groq key in the environment and returns the rest unmarked when the quota is spent or Groq is unreachable; it used to wait out every paragraph on one key
+- Fixed: when Groq's quota runs out during a batch Orpheus render, the whole script is read in the fallback voice; it used to change voice halfway
 
 ## [0.1.0] - 2026-11-06
 

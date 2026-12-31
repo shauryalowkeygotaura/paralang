@@ -273,8 +273,10 @@ def _edge_lines(lines, voice: str = DEFAULT_VOICE, expressive: bool = False) -> 
 def orpheus_pcm(script, voice: str = "troy", *, fallback_voice: str = DEFAULT_VOICE,
                 live: bool = False, expressive: bool | None = None) -> bytes:
     """Groq Orpheus: consecutive English lines packed into ~600-char requests
-    (it acts the [directions]); Devanagari / non-Latin lines, or a chunk every
-    key is rate-limited on, go to edge so no line is ever lost. Order is kept."""
+    (it acts the [directions]); Devanagari / non-Latin lines go to edge. Order is kept.
+    When every key is rate-limited no line is lost either: live, that chunk goes to
+    edge; in a batch render the WHOLE script does, so a narration never changes
+    voice halfway."""
     from .assemble import Clip
     from .emotion import Script
     from . import orpheus
@@ -302,6 +304,10 @@ def orpheus_pcm(script, voice: str = "troy", *, fallback_voice: str = DEFAULT_VO
             try:
                 clips.append(Clip(orpheus.synth(chunk, voice, live=live), gap))
             except orpheus.RateLimited:
+                if not live:
+                    print(f"  ! orpheus: every Groq key rate-limited; the whole script -> edge ({fallback_voice})",
+                          file=sys.stderr)
+                    return _edge_lines(script.lines, fallback_voice, expressive)
                 print("  ! orpheus: every Groq key rate-limited; this chunk -> edge", file=sys.stderr)
                 clips.append(Clip(asyncio.run(_synth(re.sub(r"\[[a-z_:.0-9]+\]\s*", "", chunk),
                                                      fallback_voice, {})), gap))

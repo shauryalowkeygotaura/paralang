@@ -153,3 +153,25 @@ def test_align_pairs_submitted_words_with_whisper_times(monkeypatch):
     assert orpheus.align(b"\x00\x00" * 100, "[warm] Hi Riya.") == [("Hi", 0.1, 0.3), ("Riya.", 0.3, 0.8)]
     # word counts differ: trust Whisper's words rather than mis-time the script
     assert orpheus.align(b"\x00\x00" * 100, "Hi there Riya.")[1][0] == "Ria."
+
+
+def test_batch_narration_keeps_one_voice_when_the_quota_runs_out(monkeypatch):
+    voices, asked = [], []
+
+    def synth(text, voice, live=False):
+        asked.append(text)
+        if len(asked) > 1:
+            raise orpheus.RateLimited("all cooling")
+        return b"OR"
+
+    async def edge(text, voice, kw):
+        voices.append((voice, text))
+        return b"ED"
+    monkeypatch.setattr(orpheus, "synth", synth)
+    monkeypatch.setattr(say, "_synth", edge)
+    s = express(" ".join(f"This is sentence number {i} of a long story." for i in range(40)), wobble=False)
+    pcm = say.orpheus_pcm(s, "troy")
+    assert len(asked) == 2 and b"OR" not in pcm
+    assert {v for v, _ in voices} == {say.DEFAULT_VOICE}
+    said = " ".join(t for _, t in voices)
+    assert all(f"number {i} of" in said for i in range(40))      # nothing lost
