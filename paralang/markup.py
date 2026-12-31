@@ -3,7 +3,7 @@ markup.py -- add [emotion] / `|` beat / `*emphasis*` marks to plain text with
 an LLM, so a 2,900-word script does not have to be tagged by hand.
 
     from paralang.markup import annotate
-    marked = annotate(script_text)            # GROQ_API_KEY in the environment
+    marked = annotate(script_text)            # GROQ_API_KEY(S) in the environment
     say_wav(marked, "out.wav", engine="orpheus")
 
     python -m paralang.markup script.txt > script.marked.txt
@@ -94,11 +94,22 @@ def phrase_beats(marked: str) -> str:
     return out
 
 
+MAX_WAIT_S = 10.0        # longest wait for one quota window; a spent daily quota says "an hour"
+MAX_WAITS = 6            # waits in one script, then the rest is spoken unmarked
+_cooling: dict[tuple[str, str], float] = {}     # (key, model) -> monotonic time it is usable again
+
+
 def _call(paragraph: str, key: str) -> str | None:
+    """One reply from the first model that gives one, or None. Never sleeps: a model
+    out of quota is noted in _cooling and skipped until its window opens."""
     body = {"messages": [{"role": "user", "content": PROMPT.format(
                 emotions=", ".join(EMOTIONS), text=paragraph)}],
             "temperature": 0.2}
+    asked = unreachable = 0
     for model in MODELS:
+        if _cooling.get((key, model), 0) > time.monotonic():
+            continue
+        asked += 1
         payload = dict(body, model=model,
                        max_tokens=min(4000, len(paragraph) // 2 + 900),
                        **({"reasoning_effort": "low"} if model.startswith("openai/") else {}))
@@ -112,33 +123,71 @@ def _call(paragraph: str, key: str) -> str | None:
             if e.code in (401, 403):
                 raise RuntimeError(f"Groq rejected the key (HTTP {e.code})") from None
             if e.code == 429:
-                time.sleep(min(10.0, float(e.headers.get("retry-after") or 6)))  # a spent daily quota says "an hour"
+                _cooling[key, model] = time.monotonic() + float(e.headers.get("retry-after") or 6)
             continue
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        except json.JSONDecodeError:
+            continue
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            unreachable += 1
             continue
         out = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
         if out.strip():
             return out.strip()
+    if asked and unreachable == asked:
+        raise ConnectionError("Groq unreachable")
+    return None
+
+
+def _ask(paragraph: str, keys: list[str]) -> str | None:
+    """_call with each key in turn. Rejected keys are taken out of `keys`."""
+    for key in list(keys):
+        try:
+            reply = _call(paragraph, key)
+        except RuntimeError:
+            if len(keys) == 1:
+                raise
+            keys.remove(key)
+            continue
+        if reply:
+            return reply
     return None
 
 
 def annotate(text: str, key: str | None = None) -> str:
     """Return `text` with pacing marks. Paragraph by paragraph; any paragraph
-    whose words came back changed is kept unmarked (see THE GUARD above)."""
-    key = key or os.environ.get("GROQ_API_KEY", "").strip()
-    if not key:
-        raise RuntimeError("GROQ_API_KEY not set")
-    out = []
-    for para in re.split(r"\n\s*\n", text.strip()):
-        para = para.strip()
-        if not para:
-            continue
-        good = None
-        for _ in range(2):  # sampling is not deterministic: one more try if the words drifted
-            marked = _call(para, key)
+    whose words came back changed is kept unmarked (see THE GUARD above).
+    Without `key`, every Groq key in the environment is used (same names as
+    orpheus.py). When all of them are out of quota for long, or Groq cannot be
+    reached, the rest of the text comes back unmarked instead of waiting."""
+    from .orpheus import _Pool
+    keys = [key] if key else _Pool.keys()
+    if not keys:
+        raise RuntimeError("no Groq key: set GROQ_API_KEY")
+    paras = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    out: list[str] = []
+    waits = lost = 0
+    for n, para in enumerate(paras):
+        good, tries = None, 0
+        while tries < 2 and not good:   # sampling is not deterministic: one more try if the words drifted
+            try:
+                marked = _ask(para, keys)
+            except ConnectionError:
+                lost += 1
+                if lost < 2:
+                    continue
+                print(f"[paralang.markup] Groq unreachable: {len(paras) - n} paragraph(s) left unmarked", file=sys.stderr)
+                return "\n\n".join(out + paras[n:])
+            wait = min(_cooling.get((k, m), 0) for k in keys for m in MODELS) - time.monotonic()
+            if not marked and wait > 0:            # nobody answered and everybody is out of quota
+                if wait > MAX_WAIT_S or waits >= MAX_WAITS:
+                    print(f"[paralang.markup] Groq quota spent: {len(paras) - n} paragraph(s) left unmarked", file=sys.stderr)
+                    return "\n\n".join(out + paras[n:])
+                waits += 1
+                time.sleep(wait)
+                continue
+            tries += 1
             if marked and _words(marked) == _words(para):
                 good = tidy(phrase_beats(marked))
-                break
         if good:
             out.append(good)
         else:
@@ -152,8 +201,13 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         raise SystemExit("usage: python -m paralang.markup <file.txt | -> ")
-    text = sys.stdin.read() if argv[0] == "-" else open(argv[0], encoding="utf-8").read()
-    print(annotate(text))
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")     # a redirect on Windows is cp1252: Hindi would crash it
+    try:
+        text = sys.stdin.buffer.read().decode("utf-8") if argv[0] == "-" else open(argv[0], encoding="utf-8").read()
+        print(annotate(text))
+    except (RuntimeError, ValueError, OSError) as e:      # no key, no such file, not UTF-8
+        raise SystemExit(f"paralang.markup: {e}") from None
 
 
 if __name__ == "__main__":

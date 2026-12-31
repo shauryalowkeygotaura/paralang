@@ -3,7 +3,7 @@ bench.py -- does a change make the voice more expressive WITHOUT making it
 harder to understand? Render fixed scripts through each engine, plain vs
 expressive, then measure every render with paralang's own ears.
 
-    doppler run -p client-acquisition-pipeline -c dev -- python -m paralang.bench
+    python -m paralang.bench
     python -m paralang.bench --engines aura,edge --out samples/expressive
 
 Per render:
@@ -73,7 +73,7 @@ def wer(ref: str, hyp: str) -> float:
 def transcribe(path: Path) -> str:
     key = os.environ.get("GROQ_API_KEY", "").strip()
     if not key:
-        raise SystemExit("GROQ_API_KEY not set (run under doppler)")
+        raise SystemExit("GROQ_API_KEY is not set")
     b = "----" + uuid.uuid4().hex
     head = (f"--{b}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n"
             f"--{b}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nen\r\n"
