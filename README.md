@@ -23,6 +23,8 @@ Acting engines (Orpheus, Fish, ElevenLabs) receive the cues verbatim. Aura and e
 ## Install
 
 ```bash
+git clone https://github.com/shauryalowkeygotaura/paralang
+cd paralang
 pip install -e ".[acoustic,say]"      # + ".[pipecat]" for the live processor
 ```
 

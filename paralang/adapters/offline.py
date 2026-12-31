@@ -100,10 +100,13 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--channel", type=int, help="caller channel in a stereo file")
     ap.add_argument("--out", type=Path, help="write JSONL here instead of stdout")
     a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")     # a redirect on Windows is cp1252: Hindi would crash it
 
     rows = analyze_file(a.wav, load_turns(a.turns) if a.turns else None, a.text, a.channel)
     lines = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
     if a.out:
+        a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(lines + "\n", encoding="utf-8")
         print(f"{len(rows)} turns -> {a.out}", file=sys.stderr)
     else:

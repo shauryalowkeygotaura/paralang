@@ -201,8 +201,13 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         raise SystemExit("usage: python -m paralang.markup <file.txt | -> ")
-    text = sys.stdin.read() if argv[0] == "-" else open(argv[0], encoding="utf-8").read()
-    print(annotate(text))
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")     # a redirect on Windows is cp1252: Hindi would crash it
+    try:
+        text = sys.stdin.buffer.read().decode("utf-8") if argv[0] == "-" else open(argv[0], encoding="utf-8").read()
+        print(annotate(text))
+    except (RuntimeError, ValueError, OSError) as e:      # no key, no such file, not UTF-8
+        raise SystemExit(f"paralang.markup: {e}") from None
 
 
 if __name__ == "__main__":

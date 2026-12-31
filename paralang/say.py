@@ -70,7 +70,7 @@ async def _synth_words(text: str, voice: str, kw: dict):
     try:
         import edge_tts
     except ImportError:
-        raise SystemExit("edge-tts not installed: pip install 'paralang[say]'")
+        raise SystemExit("edge-tts not installed: pip install edge-tts")
     # The service drops requests at random: the same voice and text fails once and
     # then works (measured 2026-12-26), and one lost sentence used to sink a whole
     # render. A stalled connection used to hold it for a minute.
@@ -95,8 +95,11 @@ async def _synth_words(text: str, voice: str, kw: dict):
     else:
         raise RuntimeError(f"edge-tts returned no audio for {text[:40]!r} (voice {voice}) "
                            f"after {EDGE_TRIES} tries: {err}")
-    r = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1",
-                        "-ar", str(SR), "pipe:1"], input=bytes(mp3), capture_output=True)
+    try:
+        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1",
+                            "-ar", str(SR), "pipe:1"], input=bytes(mp3), capture_output=True)
+    except FileNotFoundError:
+        raise RuntimeError("ffmpeg not found on PATH (needed to decode edge-tts mp3)") from None
     if r.returncode != 0:
         raise RuntimeError(f"ffmpeg decode failed: {r.stderr.decode(errors='replace')[:200]}")
     return r.stdout, words
@@ -240,7 +243,7 @@ def _http(url: str, payload: dict, auth: str, retries: int = 4) -> bytes:
 def _key(name: str) -> str:
     k = os.environ.get(name, "").strip()
     if not k:
-        raise SystemExit(f"{name} is not set (run under `doppler run --`)")
+        raise SystemExit(f"{name} is not set")
     return k
 
 
@@ -472,7 +475,15 @@ def main(argv: list[str] | None = None) -> None:
                     help="trim + level-match + room tone, shaped endings "
                          "(env PARALANG_EXPRESSIVE=1)")
     a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")     # a redirect on Windows is cp1252: Hindi would crash it
+    try:
+        _run(a, ap)
+    except (RuntimeError, ValueError, OSError) as e:      # no key, wrong voice, no network, unwritable file
+        raise SystemExit(f"paralang.say: {e}") from None
 
+
+def _run(a, ap) -> None:
     if a.demo:
         for name in EMOTIONS:
             p = say_wav(DEMO_LINE, Path("emotion_demo") / f"{name}.wav", name, a.intensity,

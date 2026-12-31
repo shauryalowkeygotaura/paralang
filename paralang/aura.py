@@ -58,7 +58,7 @@ def speakable(text: str) -> bool:
 def _key() -> str:
     k = os.environ.get("DEEPGRAM_API_KEY", "").strip()
     if not k:
-        raise AuraError("DEEPGRAM_API_KEY is not set (Doppler dental-receptionist/dev has it)")
+        raise AuraError("DEEPGRAM_API_KEY is not set")
     return k
 
 

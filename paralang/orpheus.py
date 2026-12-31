@@ -86,7 +86,7 @@ class _Pool:
         """(usable key, 0) or (None, seconds until the soonest key frees up)."""
         keys = cls.keys()
         if not keys:
-            raise OrpheusError("no Groq key: set GROQ_API_KEY (run under `doppler run --`)")
+            raise OrpheusError("no Groq key: set GROQ_API_KEY")
         now = time.monotonic()
         with cls.lock:
             for i in range(len(keys)):

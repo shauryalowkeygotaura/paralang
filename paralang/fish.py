@@ -54,7 +54,7 @@ def speakable(text: str) -> bool:
 def _key() -> str:
     k = (os.environ.get("FISH_API_KEY") or os.environ.get("FISH_AUDIO_API_KEY") or "").strip()
     if not k:
-        raise FishError("FISH_API_KEY is not set (fish.audio -> API keys; add it to Doppler)")
+        raise FishError("FISH_API_KEY is not set (get one at fish.audio -> API keys)")
     return k
 
 
